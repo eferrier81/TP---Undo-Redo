@@ -118,8 +118,13 @@ const polylineMachine = createMachine(
                 const newPoints = currentPoints.slice(0, size - 2);
                 polyline.points(newPoints);
                 polyline.stroke("black"); // On change la couleur
-                // On sauvegarde la polyline dans la couche de dessin
-                dessin.add(polyline); // On l'ajoute à la couche de dessin
+                // On sauvegarde la polyline dans la couche de dessin via une commande
+                const cmd = new AddLineCommand(polyline, dessin);
+                // Exécuter la commande via l'UndoManager
+                // Note: undoManager est dans la closure globale définie plus bas
+                undoManager.executeCommand(cmd);
+                // Mettre à jour l'état des boutons
+                updateButtons();
             },
             addPoint: (context, event) => {
                 const pos = stage.getPointerPosition();
@@ -175,5 +180,114 @@ window.addEventListener("keydown", (event) => {
 // bouton Undo
 const undoButton = document.getElementById("undo");
 undoButton.addEventListener("click", () => {
-    
+    undoManager.undo();
+    updateButtons();
 });
+
+// bouton Redo
+const redoButton = document.getElementById("redo");
+redoButton.addEventListener("click", () => {
+    undoManager.redo();
+    updateButtons();
+});
+
+// Attach handlers to static color buttons (added in index.html)
+const colorButtons = document.querySelectorAll('.color-btn');
+colorButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+        const color = btn.getAttribute('data-color');
+        const children = dessin.getChildren();
+        const lastLine = children.length ? children[children.length - 1] : null;
+        if (!lastLine) return;
+        const oldColor = lastLine.stroke() || 'black';
+        const newColor = color;
+        const cmd = new ChangeColorCommand(lastLine, oldColor, newColor);
+        undoManager.executeCommand(cmd);
+        updateButtons();
+    });
+});
+
+function updateButtons() {
+    undoButton.disabled = !undoManager.canUndo();
+    redoButton.disabled = !undoManager.canRedo();
+}
+
+/** Command pattern base class */
+class Command {
+    execute() {}
+    undo() {}
+}
+
+/** Concrete command for adding a line to a layer */
+class AddLineCommand extends Command {
+    constructor(line, layer) {
+        super();
+        this.line = line;
+        this.layer = layer;
+    }
+    execute() {
+        this.layer.add(this.line);
+        this.layer.draw();
+    }
+    undo() {
+        this.line.remove();
+        this.layer.draw();
+    }
+}
+
+/** Concrete command to change color of a line */
+class ChangeColorCommand extends Command {
+    constructor(line, oldColor, newColor) {
+        super();
+        this.line = line;
+        this.oldColor = oldColor;
+        this.newColor = newColor;
+    }
+    execute() {
+        this.line.stroke(this.newColor);
+        this.line.getLayer() && this.line.getLayer().draw();
+    }
+    undo() {
+        this.line.stroke(this.oldColor);
+        this.line.getLayer() && this.line.getLayer().draw();
+    }
+}
+
+/** UndoManager using two stacks */
+class UndoManager {
+    constructor() {
+        this.undoStack = new Stack();
+        this.redoStack = new Stack();
+    }
+    executeCommand(cmd) {
+        cmd.execute();
+        this.undoStack.push(cmd);
+        // clear redo stack
+        this.redoStack = new Stack();
+    }
+    undo() {
+        if (this.canUndo()) {
+            const cmd = this.undoStack.pop();
+            cmd.undo();
+            this.redoStack.push(cmd);
+        }
+    }
+    redo() {
+        if (this.canRedo()) {
+            const cmd = this.redoStack.pop();
+            cmd.execute();
+            this.undoStack.push(cmd);
+        }
+    }
+    canUndo() {
+        return !this.undoStack.isEmpty();
+    }
+    canRedo() {
+        return !this.redoStack.isEmpty();
+    }
+}
+
+const undoManager = new UndoManager();
+// initial button state
+updateButtons();
+
